@@ -1,0 +1,10 @@
+target/
+node_modules/
+ui/dist/
+dist/
+/app/gen/
+/HANDOFF.md
+/docs/research/
+/docs/screenshots/
+/.cargo/config.toml
+__pycache__/
