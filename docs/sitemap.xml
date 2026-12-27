@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://notninomo.github.io/Smash-Locker/</loc>
+    <image:image><image:loc>https://notninomo.github.io/Smash-Locker/images/costumes.jpg</image:loc></image:image>
+    <image:image><image:loc>https://notninomo.github.io/Smash-Locker/images/roster.jpg</image:loc></image:image>
+    <image:image><image:loc>https://notninomo.github.io/Smash-Locker/images/preview.jpg</image:loc></image:image>
+    <image:image><image:loc>https://notninomo.github.io/Smash-Locker/images/installs.jpg</image:loc></image:image>
+    <image:image><image:loc>https://notninomo.github.io/Smash-Locker/images/conflicts.jpg</image:loc></image:image>
+    <image:image><image:loc>https://notninomo.github.io/Smash-Locker/images/tests.jpg</image:loc></image:image>
+  </url>
+  <url><loc>https://notninomo.github.io/Smash-Locker/install-opensmash-mods.html</loc></url>
+</urlset>

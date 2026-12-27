@@ -3,61 +3,83 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Smash Locker — OpenSmash-Ultimate Mod Manager</title>
-<meta name="description" content="Install OpenSmash-Ultimate mods in batches, preview costumes in 3D, change slots and test for crashes on Windows.">
+<title>Smash Locker — OpenSmash-Ultimate Mod Manager for Windows</title>
+<meta name="description" content="Free Windows mod manager for OpenSmash-Ultimate. Install GameBanana mods in batches, preview skins in 3D, swap costume slots and test for crashes.">
+<meta name="robots" content="max-image-preview:large">
 <meta name="theme-color" content="#17130f">
 <link rel="canonical" href="https://notninomo.github.io/Smash-Locker/">
 <link rel="icon" href="images/icon.png">
-<meta property="og:title" content="Smash Locker">
-<meta property="og:description" content="Open-source mod manager for OpenSmash-Ultimate on Windows.">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
+<meta property="og:site_name" content="Smash Locker">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://notninomo.github.io/Smash-Locker/">
+<meta property="og:title" content="Smash Locker — OpenSmash-Ultimate Mod Manager for Windows">
+<meta property="og:description" content="Free Windows mod manager for OpenSmash-Ultimate. Install GameBanana mods in batches, preview skins in 3D, swap costume slots and test for crashes.">
 <meta property="og:image" content="https://notninomo.github.io/Smash-Locker/images/costumes.jpg">
+<meta property="og:image:width" content="1360">
+<meta property="og:image:height" content="860">
+<meta property="og:image:alt" content="Luigi’s costume slots with Vacation Luigi selected">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="sofia.woff2" as="font" type="font/woff2" crossorigin>
-<style>
-@font-face{font-family:Sofia;src:url(sofia.woff2);font-weight:100 1000;font-style:italic;font-display:swap}
-*{box-sizing:border-box}
-body{background:#14110f;color:#fbf2e7;margin:0;font:16px/1.5 "Segoe UI",system-ui,sans-serif}
-main,footer{width:min(100% - 36px,1020px);margin:auto}
-header{text-align:center;padding:clamp(32px,5vw,68px) 0 32px;background:radial-gradient(ellipse at 50% 0,#382019,transparent 68%)}
-h1,h2{font:italic 950 clamp(62px,9vw,106px)/1 Sofia,Impact,sans-serif;margin:0}
-h1{display:flex;align-items:center;justify-content:center;gap:.12em}
-h1 img{width:.95em;height:.95em}
-h1 span{color:#ff4938}
-p{margin:10px 0;color:#d8cbbd}
-header p{font-size:clamp(16px,2vw,21px);padding:0 14px}
-a{color:inherit;text-underline-offset:4px}
-nav,section{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}
-nav{margin:24px 0 13px}
-nav a{display:flex;align-items:center;gap:10px;padding:12px 24px;text-decoration:none;font-weight:700;background:#2b241f;border:1px solid #65564a;border-radius:5px}
-nav a:first-child{background:#d53223;border-color:#ff6554;color:white}
-nav a:hover{filter:brightness(1.17)}
-small,footer{color:#c1b3a5;font-size:14px}
-figure{margin:0}
-#screen{display:block;width:100%;height:auto;border:1px solid #55453a;border-radius:8px;box-shadow:0 16px 42px #0006;cursor:zoom-in}
-#choices{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:0 0 15px}
-button{cursor:pointer;border:0;background:none;color:#cbbdb1;font:600 15px "Segoe UI",sans-serif;padding:8px 16px;border-radius:4px}
-button:hover{background:#362d26}
-button[aria-pressed=true]{background:#f8ecdd;color:#1b1510}
-:focus-visible{outline:3px solid #ffc05c;outline-offset:3px}
-section{margin:40px auto;gap:32px}
-article{flex:1 1 240px}
-h2{font-size:36px;border-left:5px solid #f14230;padding-left:12px}
-footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:24px 0 36px;border-top:1px solid #40362d}
-@media(max-width:600px){nav a{padding:11px 13px;font-size:14px}button{padding:8px 6px;font-size:14px}#choices{display:grid;grid-template-columns:repeat(3,1fr)}section{gap:16px;margin:28px 0}header{padding-bottom:20px}}
-</style>
+<link rel="stylesheet" href="site.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Smash Locker",
+  "url": "https://notninomo.github.io/Smash-Locker/",
+  "description": "Free Windows mod manager for OpenSmash-Ultimate. Install GameBanana mods in batches, preview skins in 3D, swap costume slots and test for crashes.",
+  "operatingSystem": "Windows x64",
+  "applicationCategory": "UtilitiesApplication",
+  "applicationSubCategory": "Game mod manager",
+  "softwareVersion": "0.1.0 prerelease",
+  "softwareRequirements": "OpenSmash-Ultimate and WebView2",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later.html",
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "downloadUrl": "https://github.com/NotNinomo/Smash-Locker/releases/download/v0.1.0/Smash-Locker.exe",
+  "releaseNotes": "https://github.com/NotNinomo/Smash-Locker/releases/tag/v0.1.0",
+  "image": "https://notninomo.github.io/Smash-Locker/images/icon.png",
+  "screenshot": [
+    "https://notninomo.github.io/Smash-Locker/images/costumes.jpg",
+    "https://notninomo.github.io/Smash-Locker/images/roster.jpg",
+    "https://notninomo.github.io/Smash-Locker/images/preview.jpg",
+    "https://notninomo.github.io/Smash-Locker/images/installs.jpg",
+    "https://notninomo.github.io/Smash-Locker/images/conflicts.jpg",
+    "https://notninomo.github.io/Smash-Locker/images/tests.jpg"
+  ],
+  "mainEntityOfPage": "https://notninomo.github.io/Smash-Locker/",
+  "subjectOf": {
+    "@type": "TechArticle",
+    "url": "https://notninomo.github.io/Smash-Locker/install-opensmash-mods.html"
+  }
+}
+</script>
 </head>
 <body>
 <header>
 <h1><img src="images/icon.png" alt="">Smash <span>Locker</span></h1>
-<p>Mod manager for OpenSmash-Ultimate</p>
+<p>OpenSmash-Ultimate mod manager for Windows</p>
 <nav>
 <a href="https://github.com/NotNinomo/Smash-Locker/releases/download/v0.1.0/Smash-Locker.exe"><svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M0 2.5 8 1.4V9H0zm10-1.3L20 0v9H10zM0 11h8v7.6L0 17.5zm10 0h10v9l-10-1.2z"/></svg>Download for Windows</a>
 <a href="https://github.com/NotNinomo/Smash-Locker">GitHub ↗</a>
 </nav>
-<small><a href="https://github.com/NotNinomo/Smash-Locker/releases/tag/v0.1.0">v0.1.0 prerelease</a> · Windows x64 · Open source</small>
+<small><a href="https://github.com/NotNinomo/Smash-Locker/releases/tag/v0.1.0">v0.1.0 prerelease</a> · Windows x64 · <a href="install-opensmash-mods.html">Installation guide</a></small>
 </header>
 <main>
 <figure aria-label="App screenshots">
-<div id="choices" role="group" aria-label="Choose screenshot"></div>
+<div id="choices" role="group" aria-label="Choose screenshot">
+<a href="images/costumes.jpg" data-alt="Luigi’s costume slots with Vacation Luigi selected" aria-current="true">Costumes</a>
+<a href="images/roster.jpg" data-alt="OpenSmash fighter roster with search and mod filters" aria-current="false">Fighters</a>
+<a href="images/preview.jpg" data-alt="Vacation Luigi in the 3D costume viewer" aria-current="false">3D preview</a>
+<a href="images/installs.jpg" data-alt="Reviewing multiple skins before installing mods" aria-current="false">Installs</a>
+<a href="images/conflicts.jpg" data-alt="Choosing which skin takes priority in a slot" aria-current="false">Conflicts</a>
+<a href="images/tests.jpg" data-alt="Match results with in-game screenshots" aria-current="false">Test matches</a>
+</div>
 <a id="full" href="images/costumes.jpg"><img id="screen" src="images/costumes.jpg" width="1360" height="860" alt="Luigi’s costume slots with Vacation Luigi selected"></a>
 </figure>
 <section aria-label="Features">
@@ -69,24 +91,14 @@ footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;paddin
 </main>
 <script>
 const screenImage=document.querySelector('#screen'), full=document.querySelector('#full'), choices=document.querySelector('#choices');
-const shots=[
- ['costumes','Costumes',screenImage.alt],
- ['roster','Fighters','Fighter roster with search and mod filters'],
- ['preview','3D preview','Vacation Luigi in the 3D viewer'],
- ['installs','Installs','Reviewing multiple costumes before installation'],
- ['conflicts','Conflicts','Choosing between skins that use the same slot'],
- ['tests','Test matches','Match results with in-game screenshots']
-];
-for(const [id,label,description] of shots){
- const button=document.createElement('button');
- button.textContent=label;
- button.setAttribute('aria-pressed',id==='costumes');
- button.onclick=()=>{
-   for(const item of choices.children)item.setAttribute('aria-pressed',item===button);
-   screenImage.src=full.href='images/'+id+'.jpg';
-   screenImage.alt=description;
+for(const link of choices.children){
+ link.onclick=event=>{
+   if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+   event.preventDefault();
+   for(const item of choices.children)item.setAttribute('aria-current',item===link);
+   screenImage.src=full.href=link.href;
+   screenImage.alt=link.dataset.alt;
  };
- choices.append(button);
 }
 </script>
 </body>

@@ -1,6 +1,6 @@
 # Smash Locker
 
-Windows mod manager for [OpenSmash-Ultimate](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate).
+Free, open-source Windows mod manager for [OpenSmash-Ultimate](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate).
 
 **[Download for Windows x64](https://github.com/NotNinomo/Smash-Locker/releases/download/v0.1.0/Smash-Locker.exe)** · [Website](https://notninomo.github.io/Smash-Locker/) · [v0.1.0 prerelease](https://github.com/NotNinomo/Smash-Locker/releases/tag/v0.1.0)
 
@@ -17,7 +17,7 @@ Windows mod manager for [OpenSmash-Ultimate](https://github.com/OpenSmash-Ultima
 | **Conflicts** | **Test matches** |
 | [![Choose which skin appears](docs/images/conflicts.jpg)](docs/images/conflicts.jpg) | [![Test results with screenshots](docs/images/tests.jpg)](docs/images/tests.jpg) |
 
-## Setup
+## [Installation guide](https://notninomo.github.io/Smash-Locker/install-opensmash-mods.html)
 
 Requires OpenSmash-Ultimate and WebView2. Close the game, back up your mods and saves, then run **Smash-Locker.exe**. Select your OpenSmash folder if prompted.
 

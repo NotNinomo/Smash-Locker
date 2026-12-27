@@ -1,0 +1,38 @@
+@font-face{font-family:Sofia;src:url(sofia.woff2);font-weight:100 1000;font-style:italic;font-display:swap}
+*{box-sizing:border-box}
+body{background:#14110f;color:#fbf2e7;margin:0;font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main,footer{width:min(100% - 36px,1020px);margin:auto}
+header{text-align:center;padding:clamp(32px,5vw,68px) 0 32px;background:radial-gradient(ellipse at 50% 0,#382019,transparent 68%)}
+h1,h2{font:italic 950 clamp(62px,9vw,106px)/1 Sofia,Impact,sans-serif;margin:0}
+h1{display:flex;align-items:center;justify-content:center;gap:.12em}
+h1 img{width:.95em;height:.95em}
+h1 span{color:#ff4938}
+p{margin:10px 0;color:#d8cbbd}
+header p{font-size:clamp(16px,2vw,21px);padding:0 14px}
+a{color:inherit;text-underline-offset:4px}
+nav,section{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}
+nav{margin:24px 0 13px}
+nav a{display:flex;align-items:center;gap:10px;padding:12px 24px;text-decoration:none;font-weight:700;background:#2b241f;border:1px solid #65564a;border-radius:5px}
+nav a:first-child{background:#d53223;border-color:#ff6554;color:white}
+nav a:hover{filter:brightness(1.17)}
+small,footer{color:#c1b3a5;font-size:14px}
+figure{margin:0}
+#screen{display:block;width:100%;height:auto;border:1px solid #55453a;border-radius:8px;box-shadow:0 16px 42px #0006;cursor:zoom-in}
+#choices{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:0 0 15px}
+ #choices a{text-decoration:none;text-align:center;cursor:pointer;border:0;background:none;color:#cbbdb1;font:600 15px "Segoe UI",sans-serif;padding:8px 16px;border-radius:4px}
+ #choices a:hover{background:#362d26}
+ #choices a[aria-current=true]{background:#f8ecdd;color:#1b1510}
+:focus-visible{outline:3px solid #ffc05c;outline-offset:3px}
+section{margin:40px auto;gap:32px}
+article{flex:1 1 240px}
+h2{font-size:36px;border-left:5px solid #f14230;padding-left:12px}
+footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:24px 0 36px;border-top:1px solid #40362d}
+@media(max-width:600px){nav a{padding:11px 13px;font-size:14px} #choices a{padding:8px 6px;font-size:14px}#choices{display:grid;grid-template-columns:repeat(3,1fr)}section{gap:16px;margin:28px 0}header{padding-bottom:20px}}
+
+.guide{max-width:840px;padding:36px 0}
+.guide h1{display:block;font-size:clamp(40px,7vw,72px);margin:26px 0 15px}
+.guide h2{margin-top:36px}
+.guide img{width:100%;height:auto;border-radius:8px;margin-top:12px}
+.guide a,footer a:hover{color:#ff8979}
+.guide li{margin:8px 0}
+@media(max-width:370px){h1{font-size:15vw}}
