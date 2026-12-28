@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { app } from '../lib/store.svelte.ts'
   import { ago, call, count, pic, size, type Card, type Category, type Detail } from '../lib/api.ts'
   import Icon from '../lib/Icon.svelte'
@@ -36,7 +37,12 @@
       if (t !== turn) return
       if (more) page++
       const seen = new Set(more ? cards.map((c) => c.id) : [])
-      cards = [...(more ? cards : []), ...r.mods.filter((m) => !seen.has(m.id))]
+      const fresh = r.mods.filter((m) => {
+        if (seen.has(m.id)) return false
+        seen.add(m.id)
+        return true
+      })
+      cards = more ? [...cards, ...fresh] : fresh
       total = r.total
       last = r.last
       if (!more) list?.scrollTo(0, 0)
@@ -57,11 +63,19 @@
     return () => o.disconnect()
   })
   let wait: ReturnType<typeof setTimeout>
-  const typed = () => { clearTimeout(wait); wait = setTimeout(() => load(), 420) }
+  onDestroy(() => { clearTimeout(wait); turn++; opening = null })
+  const typed = () => { turn++; busy = true; clearTimeout(wait); wait = setTimeout(() => load(), 420) }
 
   async function look(c: Card) {
     opening = c.id
-    try { open = await call<Detail>('detail', { id: c.id }); shown = 0; paths = {} } catch (e) { app.toast(String(e), 'bad') } finally { opening = null }
+    try {
+      const detail = await call<Detail>('detail', { id: c.id })
+      if (opening !== c.id) return
+      open = detail
+      shown = 0
+      paths = {}
+    } catch (e) { if (opening === c.id) app.toast(String(e), 'bad') }
+    finally { if (opening === c.id) opening = null }
   }
   const quick = async (c: Card) => { if ((await app.run<number>('add', { things: [`https://gamebanana.com/mods/${c.id}`] })) !== undefined) app.toast(`${c.name} is on its way`) }
   async function peek(id: number) { if (id in paths) { delete paths[id]; return } paths[id] = null; try { paths[id] = await call<string[]>('paths', { file: id }) } catch { paths[id] = ["The list of files isn't available"] } }
@@ -79,7 +93,7 @@
   <div class="view scroll" bind:this={list}>
     <div class="top">
       <h1>Browse</h1>
-      <label class="find"><Icon name="search" /><input class="field" data-find type="search" placeholder="Search GameBanana, or paste a link" bind:value={text} oninput={typed} onkeydown={(e) => { if (e.key === 'Enter') { clearTimeout(wait); if (/gamebanana\.com/i.test(text)) { app.add([text]); text = '' } else load() } }} /></label>
+      <label class="find"><Icon name="search" /><input class="field" data-find type="search" placeholder="Search GameBanana, or paste a link" bind:value={text} oninput={typed} onkeydown={(e) => { if (e.key === 'Enter') { clearTimeout(wait); if (/gamebanana\.com/i.test(text)) { busy = false; app.add([text]); text = '' } else load() } }} /></label>
       <select class="field" aria-label="Order" bind:value={sort} onchange={() => load()}><option value="">{text ? 'Best match' : 'Most downloaded'}</option>{#if text}<option value="downloads">Most downloaded</option>{/if}<option value="likes">Most liked</option><option value="new">Newest</option><option value="updated">Just updated</option></select>
     </div>
     {#if wrong}<p class="wrong"><Icon name="warn" />{wrong} <button class="btn small" onclick={() => load()}>Try again</button></p>{/if}

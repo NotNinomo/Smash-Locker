@@ -7,7 +7,8 @@
     failed ? { icon: 'broken', kind: 'broken', text: 'Failed its test launch' }
     : m.verdict === 'broken' ? { icon: 'broken', kind: 'broken', text: long ? 'Will not work' : 'Broken' }
     : m.verdict === 'warn' ? { icon: 'warn', kind: 'warn', text: m.findings.find((f) => f.level === 'warn')?.title ?? 'Something is off' }
-    : m.test && !m.testStale ? { icon: 'ok', kind: 'ok', text: m.test.left ? 'Works, partly tested' : 'Works in game' }
+    : m.test && !m.testStale ? { icon: 'ok', kind: 'ok', text: m.test.left ? 'Partly tested' : 'Test passed' }
+    : m.testStale ? { icon: 'warn', kind: 'plain', text: 'Needs retesting' }
     : { icon: 'ok', kind: 'plain', text: 'Files look right' },
   )
 </script>

@@ -5,7 +5,7 @@
   import Icon from './Icon.svelte'
   import Switch from './Switch.svelte'
   import Verdict from './Verdict.svelte'
-  import Viewer from './Viewer.svelte'
+  import Viewer from './ModelPreview.svelte'
 
   let { m }: { m: Mod } = $props()
   let src = $state.raw<{ fighters: FighterUse[]; parts: PartUse[]; edit: Edit } | null>(null)

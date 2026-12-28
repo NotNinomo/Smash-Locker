@@ -1,5 +1,5 @@
 import { app } from './store.svelte.ts'
-import { call, slotName, type Mod } from './api.ts'
+import { slotName, type Mod } from './api.ts'
 
 /** Code looks for its files by number, so a mod that has any stays where it is. */
 export const fixed = (m: Mod | null | undefined) => !!m?.plugins.length
@@ -15,10 +15,11 @@ export async function move(mod: string, fighter: string, from: number, to: numbe
     swap = null
   }
   const who = app.names.get(fighter)?.name ?? fighter
-  const odd = await call<string | null>('unlike', { fighter, from, to }).catch(() => null)
+  const odd = await app.run<string | null>('unlike', { fighter, from, to })
+  if (odd === undefined) return false
   if (odd && !(await app.confirm(`${slotName(to)} is built differently`, odd, 'Move it anyway'))) return false
   const other = swap ? app.byId.get(swap)?.title : null
-  const notes = await app.run<string[]>('place', { mod, fighter, from, to, swap: swap ? [swap, to] : null }, other ? `Swapped ${m?.title} and ${other}` : `${m?.title} is on ${who} ${slotName(to)} now`)
+  const notes = await app.run<string[]>('place', { mod, fighter, from, to, swap: swap ? [swap, to] : null }, swap === mod ? `Swapped ${slotName(from)} and ${slotName(to)}` : other ? `Swapped ${m?.title} and ${other}` : `${m?.title} is on ${who} ${slotName(to)} now`)
   notes?.forEach((n) => app.toast(n))
   return notes !== undefined
 }

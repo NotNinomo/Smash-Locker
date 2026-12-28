@@ -11,9 +11,9 @@ export function steer(): () => void {
   }
   const move = (dx: number, dy: number) => {
     const from = document.activeElement as HTMLElement | null
-    const top = document.querySelector('[aria-modal]') ?? document
+    const top = document.querySelector('[role=alertdialog]') ?? document.querySelector('[aria-modal=true]') ?? document
     const all = [...top.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, a[href], [tabindex="0"]')].filter((e) => e.offsetParent)
-    if (!from || from === document.body || !all.includes(from)) { (document.querySelector('main button') as HTMLElement | null)?.focus(); return }
+    if (!from || from === document.body || !all.includes(from)) { all[0]?.focus(); return }
     const a = from.getBoundingClientRect()
     let best: HTMLElement | null = null
     let least = Infinity

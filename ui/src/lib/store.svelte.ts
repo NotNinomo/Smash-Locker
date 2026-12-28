@@ -6,12 +6,15 @@ type Toast = { id: number; kind: 'good' | 'bad' | 'plain'; text: string; undo?: 
 type Ask = { title: string; text: string; yes: string; bad?: boolean; answer: (v: boolean) => void }
 
 class App {
+  startupError = $state('')
   ready = $state(false)
   open = $state(true)
   private own = $state.raw<Fighter[]>([])
   snap = $state.raw<Snapshot | null>(null)
   jobs = $state.raw<Job[]>([])
   view = $state<View>('fighters')
+  fighterSearch = $state('')
+  moddedOnly = $state(false)
   fighter = $state<string | null>(null)
   /** The mod whose sheet is open. */
   sheet = $state<string | null>(null)
@@ -49,14 +52,24 @@ class App {
   private loading = false
 
   async start() {
-    const h = await call<{ open: boolean; roster: Fighter[] }>('hello')
+    this.startupError = ''
+    const h = await call<{ open: boolean; roster: Fighter[] }>('hello').catch((error) => {
+      this.startupError = String(error)
+      return null
+    })
+    if (!h) return
     this.own = h.roster
     this.open = h.open
     listen('changed', () => this.load())
-    listen<Job[]>('queue', (e) => (this.jobs = e.payload))
+    let received = false
+    await listen<Job[]>('queue', (e) => { received = true; this.jobs = e.payload })
+    if (h.open) {
+      const jobs = await this.run<Job[]>('queue')
+      if (!received && jobs) this.jobs = jobs
+    }
     listen<string | { kind: string; text: string }>('toast', (e) => { const t = e.payload as any; this.toast(t.text ?? String(t), t.kind === 'bad' ? 'bad' : t.kind === 'good' ? 'good' : 'plain') })
     listen<any>('test', (e) => (this.testing = e.payload))
-    listen<any>('tested', (e) => { const t = e.payload; this.toast(t.ok ? `${t.title} works: it got through a match` : `${t.title} failed its test launch`, t.ok ? 'good' : 'bad') })
+    listen<any>('tested', (e) => { const t = e.payload; this.toast(t.ok ? `${t.title} passed a test match` : `${t.title} failed its test launch`, t.ok ? 'good' : 'bad') })
     listen<any>('hunt', (e) => (this.hunt = e.payload))
     listen<{ text: string }>('play', (e) => (this.playing = e.payload.text))
     listen<{ running: boolean }>('game', (e) => { this.running = e.payload.running; if (this.running) this.playing = null })
@@ -98,6 +111,7 @@ class App {
   }
 
   confirm(title: string, text: string, yes: string, bad = false): Promise<boolean> {
+    if (this.ask) return Promise.resolve(false)
     return new Promise((ok) => { this.ask = { title, text, yes, bad, answer: (v) => { this.ask = null; ok(v) } } })
   }
 
@@ -105,7 +119,7 @@ class App {
     // (shown at once; the disk catches up)
     const ids = new Set(mods.map((m) => m.id))
     if (this.snap) this.snap = { ...this.snap, mods: this.snap.mods.map((m) => (ids.has(m.id) ? { ...m, enabled: on } : m)) }
-    await this.run('toggle', { mods: [...ids], on })
+    if ((await this.run('toggle', { mods: [...ids], on })) === undefined) await this.load()
   }
 
   async remove(mods: Mod[]) {
@@ -125,8 +139,17 @@ class App {
     this.fighter = null
   }
 
+  checking = $state(false)
+  private launchTimer?: ReturnType<typeof setTimeout>
+
   async play(vanilla = false) {
-    if (this.running || this.playing) return
+    if (this.running || this.playing || this.checking || this.ask) return
+    this.checking = true
+    clearTimeout(this.launchTimer)
+    try { await this.launch(vanilla) } finally { this.checking = false }
+  }
+
+  private async launch(vanilla: boolean) {
     if (!vanilla) {
       const bad = await this.run<{ title: string; mods: string[] }[]>('preflight')
       if (bad === undefined) return
@@ -136,9 +159,10 @@ class App {
         if (!go) { this.view = 'checks'; this.fighter = null; return }
       }
     }
+    if (this.running) return
     this.playing = 'Getting ready'
     if ((await this.run('play', { vanilla })) === undefined) this.playing = null
-    else setTimeout(() => (this.playing = null), 45000)
+    else this.launchTimer = setTimeout(() => (this.playing = null), 45000)
   }
 
   /** Who a costume belongs to: an added fighter's are among those of the one it's built on. */

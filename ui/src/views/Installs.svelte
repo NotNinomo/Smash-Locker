@@ -4,6 +4,7 @@
   import { ago, pic, plural, size, slotName, type Candidate, type Edit, type Job } from '../lib/api.ts'
   import Icon from '../lib/Icon.svelte'
 
+  let batching = $state(false)
   let link = $state('')
   /** What was changed on the review cards, by job and candidate. */
   let mine = $state<Record<string, { on: boolean; slots: Record<string, string> }>>({})
@@ -14,23 +15,38 @@
   const going = $derived(app.jobs.filter((j) => !['review', 'pick', 'done', 'stopped'].includes(j.stage)))
   const done = $derived([...app.jobs.filter((j) => j.stage === 'done')].reverse())
   const k = (j: Job, c: Candidate) => `${j.id}:${c.key}`
-  const own = (j: Job, c: Candidate) => mine[k(j, c)] ?? { on: c.on, slots: Object.fromEntries(c.taken.map((t) => [`${t.fighter}:${t.slot}`, String(t.suggest)])) }
+  const own = (j: Job, c: Candidate) => mine[k(j, c)] ?? { on: c.on, slots: Object.fromEntries([
+    ...c.edit.moves.map((m) => [`${m.fighter}:${m.from}`, m.to === null ? '' : String(m.to)]),
+    ...c.taken.map((t) => [`${t.fighter}:${t.slot}`, String(t.suggest)]),
+  ]) }
   const change = (j: Job, c: Candidate, v: Partial<{ on: boolean; slots: Record<string, string> }>) => (mine[k(j, c)] = { ...own(j, c), ...v })
   /** Every skin of a candidate, with the slot it is set to go on. */
   const seats = (j: Job, c: Candidate) => c.plugins.length ? [] : c.fighters.flatMap((f) => f.skinSlots.map((s) => { const at = own(j, c).slots[`${f.id}:${s}`]; return { fighter: f.id, name: f.name, from: s, to: at ?? String(s), by: c.taken.find((t) => t.fighter === f.id && t.slot === s) } }))
   function edit(j: Job, c: Candidate): Edit {
-    const moves = seats(j, c).filter((s) => s.to !== String(s.from)).map((s) => ({ fighter: s.fighter, from: s.from, to: s.to === '' ? null : +s.to }))
-    return { off: c.edit.off, moves: [...c.edit.moves.filter((m) => !moves.some((n) => n.fighter === m.fighter && n.from === m.from)), ...moves] }
+    const visible = seats(j, c)
+    const moves = visible.filter((s) => s.to !== String(s.from)).map((s) => ({ fighter: s.fighter, from: s.from, to: s.to === '' ? null : +s.to }))
+    return { off: c.edit.off, moves: [...c.edit.moves.filter((m) => !visible.some((n) => n.fighter === m.fighter && n.from === m.from)), ...moves] }
   }
   const used = $derived.by(() => { const t = new Map<string, string>(); for (const m of app.on) for (const f of m.fighters) for (const c of f.skinSlots) t.set(`${f.id}:${c}`, m.title); for (const j of review) for (const c of j.candidates) if (own(j, c).on) for (const s of seats(j, c)) if (s.to && !t.has(`${s.fighter}:${s.to}`)) t.set(`${s.fighter}:${s.to}`, c.title); return t })
   async function install(j: Job) {
+    if (busy[j.id]) return
     busy[j.id] = true
     const n = await app.run<string[]>('install', { id: j.id, choices: j.candidates.map((c) => ({ key: c.key, on: own(j, c).on, enable: c.enable, edit: edit(j, c) })) })
     busy[j.id] = false
     if (n) app.toast(n.length === 1 ? `Installed ${j.candidates.find((c) => own(j, c).on)?.title ?? j.title}` : `Installed ${n.length} mods`, 'good', true)
   }
   const ready = $derived(review.filter((j) => j.stage === 'review' && j.candidates.some((c) => own(j, c).on)))
-  async function all() { for (const j of ready) await install(j) }
+  async function all() {
+    if (batching) return
+    batching = true
+    const ids = ready.map((j) => j.id)
+    try {
+      for (const id of ids) {
+        const job = ready.find((j) => j.id === id)
+        if (job) await install(job)
+      }
+    } finally { batching = false }
+  }
   const flip = (j: Job, id: number) => { const v = files[j.id] ?? []; files[j.id] = v.includes(id) ? v.filter((x) => x !== id) : [...v, id] }
   async function choose(folder: boolean) {
     const p = await pickFiles(folder ? { directory: true, multiple: true, title: 'Mod folders' } : { multiple: true, title: 'Mods to install', filters: [{ name: 'Mods', extensions: ['zip', '7z', 'rar', 'wsmodpack'] }] })
@@ -49,11 +65,11 @@
   </div>
 
   {#if !app.jobs.length}
-    <div class="none"><h2>Drop mods anywhere on this window</h2><p class="dim">As many at once as you like: zip, 7z, rar or plain folders, from inside a download or not. Each one is unpacked, sorted out and checked by itself, so a bad one never holds up the rest.</p></div>
+    <div class="none"><h2>Drop mods anywhere on this window</h2><p class="dim">Add ZIP, 7Z or RAR archives, folders, or paste GameBanana links. Each mod is checked separately.</p></div>
   {/if}
 
   {#if review.length}
-    <div class="part"><h2>Needs a choice</h2>{#if ready.length > 1}<button class="btn main" onclick={all}>Install all {ready.length}</button>{/if}</div>
+    <div class="part"><h2>Needs a choice</h2>{#if ready.length > 1}<button class="btn main" disabled={batching || Object.values(busy).some(Boolean)} onclick={all}>{batching ? 'Installing…' : `Install all ${ready.length}`}</button>{/if}</div>
     {#each review as j (j.id)}
       <article>
         <header><h3>{j.title}</h3>{#if j.author}<span class="dim">by {j.author}</span>{/if}<button class="btn bare small" onclick={() => app.run('act', { id: j.id, what: 'drop' })}>Don't install</button></header>
@@ -77,7 +93,7 @@
                   {#if o.on}{#each seats(j, c) as s (s.fighter + s.from)}
                     <div class="seat"><img src={pic.game(s.fighter, 0, '2', 64)} alt="" width="26" height="26" /><span>{s.name} {slotName(s.from)}</span><Icon name="right" size={14} />
                       <select class="field" aria-label={`Slot for ${s.name} ${slotName(s.from)}`} value={s.to} onchange={(e) => change(j, c, { slots: { ...o.slots, [`${s.fighter}:${s.from}`]: e.currentTarget.value } })}>
-                        {#each [...new Set([0, 1, 2, 3, 4, 5, 6, 7, s.from, +(s.by?.suggest ?? 8), 8])].sort((a, b) => a - b) as t}{@const who = used.get(`${s.fighter}:${t}`)}<option value={String(t)}>{slotName(t)}{who && who !== c.title ? `, has ${who}` : t > 7 ? ' (extra slot)' : t === s.from ? ' (as made)' : ''}</option>{/each}
+                        {#each [...new Set([0, 1, 2, 3, 4, 5, 6, 7, s.from, +(s.to || s.from), +(s.by?.suggest ?? 8), 8])].sort((a, b) => a - b) as t}{@const who = used.get(`${s.fighter}:${t}`)}<option value={String(t)}>{slotName(t)}{who && who !== c.title ? `, has ${who}` : t > 7 ? ' (extra slot)' : t === s.from ? ' (as made)' : ''}</option>{/each}
                         <option value="">Leave out</option>
                       </select>
                       {#if s.by && s.to === String(s.by.suggest)}<span class="dim">{slotName(s.from)} has {s.by.title}</span>{/if}
@@ -87,23 +103,23 @@
               </li>
             {/each}
           </ul>
-          <button class="btn main act" disabled={busy[j.id] || !j.candidates.some((c) => own(j, c).on)} onclick={() => install(j)}>{busy[j.id] ? 'Installing' : j.candidates.filter((c) => own(j, c).on).every((c) => c.verdict === 'broken') ? 'Install anyway, turned off' : `Install ${j.candidates.length > 1 ? j.candidates.filter((c) => own(j, c).on).length : ''}`}</button>
+          <button class="btn main act" disabled={batching || busy[j.id] || !j.candidates.some((c) => own(j, c).on)} onclick={() => install(j)}>{busy[j.id] ? 'Installing' : j.candidates.filter((c) => own(j, c).on).every((c) => c.verdict === 'broken') ? 'Install anyway, turned off' : `Install ${j.candidates.length > 1 ? j.candidates.filter((c) => own(j, c).on).length : ''}`}</button>
         {/if}
       </article>
     {/each}
   {/if}
 
   {#if going.length}
-    <div class="part"><h2>Going</h2></div>
+    <div class="part"><h2>Queue</h2></div>
     {#each going as j (j.id)}
       <div class="job" class:failed={j.stage === 'failed'}>
         <div class="bar" class:run={!j.total && !['failed', 'paused', 'queued'].includes(j.stage)} style:--at={j.total ? Math.min(1, j.got / j.total) : 0}></div>
         <b>{j.title}</b>
         <span class="dim num">{#if j.error}{j.error}{:else}{says[j.stage] ?? j.stage}{#if j.stage === 'download' && j.total}{' '}{size(j.got)} of {size(j.total)}{j.speed ? `, ${size(j.speed)}/s` : ''}{/if}{/if}</span>
         {#if j.stage === 'download' || j.stage === 'queued'}<button class="btn bare small" aria-label="Pause" title="Pause" onclick={() => app.run('act', { id: j.id, what: 'pause' })}><Icon name="pause" size={16} /></button>{/if}
-        {#if j.stage === 'paused'}<button class="btn bare small" aria-label="Go on" title="Go on" onclick={() => app.run('act', { id: j.id, what: 'resume' })}><Icon name="play" size={16} /></button>{/if}
+        {#if j.stage === 'paused'}<button class="btn bare small" aria-label="Resume download" title="Resume download" onclick={() => app.run('act', { id: j.id, what: 'resume' })}><Icon name="play" size={16} /></button>{/if}
         {#if j.stage === 'failed'}<button class="btn small" onclick={() => app.run('act', { id: j.id, what: 'retry' })}><Icon name="turn" size={15} />Try again</button>{/if}
-        <button class="btn bare small" aria-label="Cancel" title="Cancel" onclick={() => app.run('act', { id: j.id, what: 'cancel' })}><Icon name="close" size={16} /></button>
+        <button class="btn bare small" disabled={j.stage === 'install'} aria-label={`Cancel ${j.title}`} title={j.stage === 'install' ? 'Finishing installation' : 'Cancel'} onclick={() => app.run('act', { id: j.id, what: 'cancel' })}><Icon name="close" size={16} /></button>
       </div>
     {/each}
   {/if}
@@ -111,7 +127,7 @@
   {#if done.length}
     <div class="part"><h2>Done</h2><button class="btn bare small" onclick={() => app.run('clearDone')}>Clear</button></div>
     {#each done as j (j.id)}
-      {#each j.installed as id (id)}{@const m = app.byId.get(id)}<div class="job"><Icon name="ok" /><b>{m?.title ?? id}</b><span class="dim">{app.testing.now.includes(id) ? 'Being test launched' : app.testing.next.includes(id) ? 'Waiting for its test launch' : m?.test ? (m.test.result === 'ok' ? 'Works in game' : 'Failed its test launch') : m?.summary ?? 'Removed'}</span>{#if m}<button class="btn small" onclick={() => (app.sheet = id)}>Open</button>{/if}</div>{/each}
+      {#each j.installed as id (id)}{@const m = app.byId.get(id)}<div class="job"><Icon name="ok" /><b>{m?.title ?? id}</b><span class="dim">{app.testing.now.includes(id) ? 'Testing' : app.testing.next.includes(id) ? 'Waiting for test' : m?.testStale ? 'Changed since last test' : m?.test ? (m.test.result !== 'ok' ? 'Test failed' : m.test.left ? 'Partly tested' : 'Test passed') : m?.summary ?? 'Removed'}</span>{#if m}<button class="btn small" onclick={() => (app.sheet = id)}>Open</button>{/if}</div>{/each}
     {/each}
   {/if}
 </section>

@@ -19,6 +19,7 @@
   const win = getCurrentWindow()
   const tabs: [View, string][] = [['fighters', 'Fighters'], ['library', 'Library'], ['browse', 'Browse'], ['installs', 'Installs'], ['checks', 'Checks'], ['presets', 'Presets']]
   let over = $state(false)
+  let cancel = $state<HTMLButtonElement>()
   let yes = $state<HTMLButtonElement>()
 
   $effect(() => {
@@ -30,7 +31,13 @@
     const stop = steer()
     return () => { off.then((f) => f()); stop() }
   })
-  $effect(() => { if (app.ask) yes?.focus() })
+  $effect(() => {
+    if (!app.ask) return
+    const prior = document.activeElement
+    const target = app.ask.bad ? cancel : yes
+    target?.focus()
+    return () => { if (prior instanceof HTMLElement && prior.isConnected) prior.focus() }
+  })
 
   const typing = (t: EventTarget | null) => t instanceof HTMLInputElement && !['checkbox', 'range'].includes(t.type) || t instanceof HTMLTextAreaElement
   function key(e: KeyboardEvent) {
@@ -43,6 +50,13 @@
       else if (app.fighter) app.fighter = null
       return
     }
+    if (app.ask) {
+      if (e.key === 'Tab') {
+        e.preventDefault()
+        ;(document.activeElement === yes ? cancel : yes)?.focus()
+      }
+      return
+    }
     if (c && e.key >= '1' && e.key <= '6') { e.preventDefault(); app.go(tabs[+e.key - 1][0]) }
     else if (c && e.key === 'f') { e.preventDefault(); document.querySelector<HTMLInputElement>('[data-find]')?.focus() }
     else if (e.key === 'F5') { e.preventDefault(); app.load() }
@@ -51,7 +65,7 @@
     else if (c && (e.key === 'y' || (e.shiftKey && e.key === 'Z'))) { e.preventDefault(); app.redo() }
   }
   function paste(e: ClipboardEvent) {
-    if (typing(e.target)) return
+    if (typing(e.target) || app.ask) return
     const t = e.clipboardData?.getData('text') ?? ''
     if (/gamebanana\.com|^WSPACK1:/i.test(t)) app.add(t.trim().split(/\s+/))
   }
@@ -65,7 +79,7 @@
 
 <svelte:window onkeydown={key} onpaste={paste} oncontextmenu={(e) => e.preventDefault()} />
 
-<div class="frame">
+<div class="frame" inert={!!app.ask}>
   <header data-tauri-drag-region>
     <p class="mark" data-tauri-drag-region>Smash Locker</p>
     <nav aria-label="Main">
@@ -87,7 +101,9 @@
   </header>
 
   <main>
-    {#if !app.ready}
+    {#if app.startupError}
+      <div class="blank" role="alert"><h1>Couldn’t open Smash Locker</h1><p>{app.startupError}</p><button class="btn main" onclick={() => app.start()}>Try again</button></div>
+    {:else if !app.ready}
       <div class="blank"><p class="dim">Opening your locker</p></div>
     {:else if !app.open}
       <div class="blank">
@@ -126,8 +142,8 @@
         {:else if app.worries}<button class="line warn" onclick={() => app.go('checks')}><Icon name="warn" size={16} />{plural(app.worries, 'thing')} to look at</button>{/if}
       {/if}
     </div>
-    <button class="btn bare" disabled={app.running || !!app.playing || !app.open} title="Plays the game untouched. Your mods stay as they are for next time" onclick={() => app.play(true)}>Play without mods</button>
-    <button class="go" disabled={app.running || !!app.playing || !app.open} onclick={() => app.play()}><span>{app.running ? 'Game is open' : app.playing ? 'Starting' : 'Play'}</span></button>
+    <button class="btn bare" disabled={app.running || app.checking || !!app.playing || !app.snap} title="Plays the game untouched. Your mods stay as they are for next time" onclick={() => app.play(true)}>Play without mods</button>
+    <button class="go" disabled={app.running || app.checking || !!app.playing || !app.snap} onclick={() => app.play()}><span>{app.running ? 'Game is open' : app.playing ? 'Starting' : app.checking ? 'Checking' : 'Play'}</span></button>
   </footer>
 </div>
 
@@ -138,7 +154,7 @@
     <div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
       <h2 id="ask">{app.ask.title}</h2>
       <p>{app.ask.text}</p>
-      <div><button class="btn" onclick={() => app.ask?.answer(false)}>Cancel</button><button class="btn" class:main={!app.ask.bad} class:risk={app.ask.bad} bind:this={yes} onclick={() => app.ask?.answer(true)}>{app.ask.yes}</button></div>
+      <div><button class="btn" bind:this={cancel} onclick={() => app.ask?.answer(false)}>Cancel</button><button class="btn" class:main={!app.ask.bad} class:risk={app.ask.bad} bind:this={yes} onclick={() => app.ask?.answer(true)}>{app.ask.yes}</button></div>
     </div>
   </div>
 {/if}

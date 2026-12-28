@@ -3,8 +3,6 @@
   import { pic, plural, type Mod } from '../lib/api.ts'
   import Icon from '../lib/Icon.svelte'
 
-  let find = $state('')
-  let only = $state(false)
 
   /** `face` is the mod and slot whose portrait stands for the fighter. */
   type Seat = { mods: Mod[]; slots: Set<number>; on: boolean; bad: boolean; face: [Mod, number] | null }
@@ -23,7 +21,8 @@
     return by
   })
   const plain = (t: string) => t.normalize('NFD').replace(/[^a-z0-9]/gi, '').toLowerCase()
-  const shown = $derived(app.roster.filter((f) => (!only || seats.has(f.id)) && (!find || plain(f.name + f.series).includes(plain(find)))))
+  const query = $derived(plain(app.fighterSearch))
+  const shown = $derived(app.roster.filter((f) => (!app.moddedOnly || seats.has(f.id)) && (!query || plain(f.name + f.series).includes(query))))
 
   /** The portrait: a modded one when there is one. */
   function face(id: string): string {
@@ -35,8 +34,8 @@
 <section class="view scroll">
   <div class="top">
     <h1>Pick a fighter</h1>
-    <label class="find"><Icon name="search" /><input class="field" data-find type="search" placeholder="Name or series" bind:value={find} onkeydown={(e) => { if (e.key === 'Enter' && shown[0]) app.fighter = shown[0].id }} /></label>
-    <button class="btn" class:lit={only} aria-pressed={only} onclick={() => (only = !only)}>With mods ({app.roster.filter((f) => seats.has(f.id)).length})</button>
+    <label class="find"><Icon name="search" /><input class="field" data-find type="search" placeholder="Name or series" aria-label="Search fighters by name or series" bind:value={app.fighterSearch} onkeydown={(e) => { if (e.key === 'Enter' && shown[0]) app.fighter = shown[0].id }} /></label>
+    <button class="btn" class:lit={app.moddedOnly} aria-pressed={app.moddedOnly} onclick={() => (app.moddedOnly = !app.moddedOnly)}>With mods ({app.roster.filter((f) => seats.has(f.id)).length})</button>
   </div>
   <ul>
     {#each shown as f (f.id)}
@@ -53,7 +52,10 @@
       </li>
     {/each}
   </ul>
-  {#if !shown.length}<p class="dim">{only && !seats.size ? 'No fighter has a mod yet. Drop one anywhere on this window.' : `No fighter called "${find}".`}</p>{/if}
+  {#if !shown.length}
+    <p class="dim" role="status">{app.moddedOnly && !seats.size ? 'No fighters have mods yet.' : 'No fighters match these filters.'}</p>
+    <button class="btn" onclick={() => { app.fighterSearch = ''; app.moddedOnly = false }}>Show all fighters</button>
+  {/if}
 </section>
 
 <style>

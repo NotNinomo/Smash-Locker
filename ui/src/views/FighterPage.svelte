@@ -5,7 +5,7 @@
   import Icon from '../lib/Icon.svelte'
   import Switch from '../lib/Switch.svelte'
   import Verdict from '../lib/Verdict.svelte'
-  import Viewer from '../lib/Viewer.svelte'
+  import Viewer from '../lib/ModelPreview.svelte'
 
   let { id }: { id: string } = $props()
   const who = $derived(app.names.get(id)!)
@@ -14,7 +14,22 @@
   let solid = $state(localStorage.getItem('solid') === '1')
   let drag = $state<{ slot: number; mod: string; x: number; y: number; live: boolean; over: number | null } | null>(null)
 
-  $effect(() => { app.snap; call<Board>('board', { fighter: id }).then((b) => { board = b; if (at < 0) at = b.slots.find((s) => s.mods.some((m) => m.skin && m.on))?.slot ?? b.slots[0].slot }, () => {}) })
+  let loadError = $state('')
+  let retry = $state(0)
+  $effect(() => {
+    app.snap
+    retry
+    let current = true
+    loadError = ''
+    call<Board>('board', { fighter: id }).then((b) => {
+      if (!current) return
+      board = b
+      if (!b.slots.some((s) => s.slot === at)) {
+        at = b.slots.find((s) => s.mods.some((m) => m.skin && m.on))?.slot ?? b.slots[0]?.slot ?? -1
+      }
+    }, (error) => { if (current) loadError = String(error) })
+    return () => { current = false }
+  })
 
   const skins = (s: { mods: SlotMod[] }) => s.mods.filter((m) => m.skin)
   /** The skin that shows in this slot: the strongest that is on. */
@@ -39,10 +54,10 @@
   async function moveTo(mod: string, from: number, to: number) {
     const there = board?.slots.find((s) => s.slot === to)
     const other = there ? shows(there) : null
-    if (await put(mod, board!.base, from, to, other && other.mod !== mod ? other.mod : null)) at = to
+    if (await put(mod, board!.base, from, to, other?.mod ?? null)) at = to
   }
   function grab(e: PointerEvent, slot: number, mod: string | undefined) {
-    if (e.button !== 0) return
+    if (e.button !== 0 || !e.isPrimary) return
     at = slot
     if (!mod) return
     const el = e.currentTarget as HTMLElement
@@ -59,11 +74,12 @@
       if (v.type === 'pointerup' && d?.live && d.over !== null && d.over !== slot) moveTo(mod, slot, d.over)
     }
     const esc = (k: KeyboardEvent) => { if (k.key === 'Escape') { k.stopPropagation(); stop() } }
-    const stop = () => { drag = null; el.removeEventListener('pointermove', go); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end); window.removeEventListener('keydown', esc, true) }
+    const stop = () => { drag = null; el.removeEventListener('pointermove', go); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end); el.removeEventListener('lostpointercapture', end); window.removeEventListener('keydown', esc, true) }
     el.setPointerCapture(e.pointerId)
     el.addEventListener('pointermove', go)
     el.addEventListener('pointerup', end)
     el.addEventListener('pointercancel', end)
+    el.addEventListener('lostpointercapture', end)
     window.addEventListener('keydown', esc, true)
   }
   const flip = (v: boolean) => { solid = v; localStorage.setItem('solid', v ? '1' : '0') }
@@ -89,7 +105,11 @@
   </div>
 
   <div class="side scroll">
-    {#if board}
+    {#if loadError}
+      <p role="alert">{loadError}</p><button class="btn" onclick={() => retry++}>Reload costumes</button>
+    {:else if !board}
+      <p role="status" class="dim">Loading costumes…</p>
+    {:else}
       <h2>Costumes</h2>
       {#if maker}<p class="dim hint">Added by <button class="link" onclick={() => (app.sheet = maker.id)}>{maker.title}</button> and built on <button class="link" onclick={() => (app.fighter = who.base!)}>{app.names.get(who.base!)?.name ?? who.base}</button>. Its code needs these slots, so its costumes can't be moved.</p>
       {:else}<p class="dim hint">Drag a skin onto another slot to move it. Drop it on another skin to swap them.</p>{/if}
