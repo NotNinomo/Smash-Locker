@@ -2,7 +2,7 @@
 
 Free, open-source Windows mod manager for [OpenSmash-Ultimate](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate).
 
-**[Download for Windows x64](https://github.com/NotNinomo/Smash-Locker/releases/download/v0.1.0/Smash-Locker.exe)** · [Website](https://notninomo.github.io/Smash-Locker/) · [v0.1.0 prerelease](https://github.com/NotNinomo/Smash-Locker/releases/tag/v0.1.0)
+**[Download for Windows x64](https://github.com/NotNinomo/Smash-Locker/releases/download/v0.1.1/Smash-Locker.exe)** · [Website](https://notninomo.github.io/Smash-Locker/) · [v0.1.1 prerelease](https://github.com/NotNinomo/Smash-Locker/releases/tag/v0.1.1)
 
 [![Luigi’s costume slots in Smash Locker](docs/images/costumes.jpg)](https://notninomo.github.io/Smash-Locker/)
 
