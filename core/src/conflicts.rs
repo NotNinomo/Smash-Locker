@@ -33,21 +33,48 @@ pub fn by_strength(g: &Game, active: &[String]) -> Vec<String> {
     v
 }
 
-fn same(a: &std::path::Path, b: &std::path::Path) -> bool {
-    matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y)
+fn same(a: &std::path::Path, b: &std::path::Path, size: u64) -> bool {
+    use std::io::Read;
+    let (Ok(mut a), Ok(mut b)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let mut remaining = size;
+    let mut x = vec![0; 64 * 1024];
+    let mut y = vec![0; x.len()];
+    while remaining > 0 {
+        let n = remaining.min(x.len() as u64) as usize;
+        if a.read_exact(&mut x[..n]).is_err() || b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+            return false;
+        }
+        remaining -= n as u64;
+    }
+    matches!((a.read(&mut x[..1]), b.read(&mut y[..1])), (Ok(0), Ok(0)))
+}
+
+// Added fighters number portraits locally, but their models occupy slots on the base fighter.
+fn coordinate<'a>(fighter: &'a str, slot: u16, part: Part, added: &[&'a Added]) -> (&'a str, u16) {
+    if part == Part::Portrait {
+        if let Some(a) = added.iter().find(|a| a.id == fighter) {
+            if let Some(first) = a.slots.first() {
+                if let Some(actual) = first.checked_add(slot).filter(|c| a.slots.contains(c)) {
+                    return (&a.base, actual);
+                }
+            }
+        }
+    }
+    (fighter, slot)
 }
 
 pub fn find(strength: &[String], scans: &HashMap<String, Arc<Scan>>) -> Vec<Clash> {
-    let mut owner: HashMap<(&str, Option<&str>), (usize, &crate::scan::ModFile)> = HashMap::new();
+    let added: Vec<_> = strength.iter().filter_map(|n| scans.get(n)?.added.as_ref()).collect();
+    let mut owner: HashMap<&str, (usize, &crate::scan::ModFile)> = HashMap::new();
     let mut pairs: BTreeMap<(usize, usize), Vec<&crate::scan::ModFile>> = BTreeMap::new();
     let mut lost: HashMap<usize, usize> = HashMap::new();
     for (i, n) in strength.iter().enumerate() {
         let Some(s) = scans.get(n) else { continue };
         for f in s.files.iter().filter(|f| !f.is_patch) {
-            let k = (f.path.as_str(), None);
+            let k = f.path.as_str();
             match owner.get(&k) {
                 Some((w, wf)) => {
-                    if wf.size == f.size && same(&wf.full, &f.full) { continue; }
+                    if wf.size == f.size && same(&wf.full, &f.full, f.size) { continue; }
                     pairs.entry((*w, i)).or_default().push(f);
                     *lost.entry(i).or_default() += 1;
                 }
@@ -58,12 +85,24 @@ pub fn find(strength: &[String], scans: &HashMap<String, Arc<Scan>>) -> Vec<Clas
     let mut out: Vec<Clash> = pairs.into_iter().map(|((w, l), files)| {
         let whole = scans[&strength[l]].files.iter().filter(|f| !f.is_patch).count();
         let skin: Vec<_> = files.iter().filter(|f| f.part == Part::Model && f.slot.is_some()).collect();
-        let who: BTreeSet<&str> = files.iter().filter_map(|f| f.fighter.as_deref()).collect();
-        let slots: BTreeSet<u16> = files.iter().filter_map(|f| f.slot.as_ref().map(|s| s.slot)).collect();
+        let mut who = BTreeSet::new();
+        let mut slots = BTreeSet::new();
+        for f in &files {
+            match (f.fighter.as_deref(), &f.slot) {
+                (Some(id), Some(slot)) => {
+                    let (id, slot) = coordinate(id, slot.slot, f.part, &added);
+                    who.insert(id);
+                    slots.insert(slot);
+                }
+                (Some(id), None) => { who.insert(id); }
+                (None, Some(slot)) => { slots.insert(slot.slot); }
+                _ => {}
+            }
+        }
         let parts: BTreeSet<Part> = files.iter().map(|f| f.part).collect();
         let fighter = (who.len() == 1).then(|| who.iter().next().unwrap().to_string());
         // (a skin over an added fighter's costume is that fighter's business, not the one's it runs on)
-        let own = scans.values().filter_map(|s| s.added.as_ref()).find(|a| !slots.is_empty() && slots.iter().all(|c| fighter.as_deref().map_or(false, |f| a.has(f, *c))));
+        let own = added.iter().copied().find(|a| !slots.is_empty() && slots.iter().all(|c| fighter.as_deref().map_or(false, |f| a.has(f, *c))));
         let fighter = own.map(|a| a.id.clone()).or(fighter);
         let name = own.map(|a| a.name.clone()).or_else(|| fighter.as_deref().map(|f| roster::find(f).map_or(crate::scan::title(f), |x| x.name.to_string())));
         let slots: Vec<u16> = slots.into_iter().collect();
@@ -163,4 +202,18 @@ pub fn issues(g: &Game, active: &[String], scans: &HashMap<String, Arc<Scan>>, c
         out.push(issue("arc-config", Level::Broken, "The mod loader's settings are damaged".into(), "A crash left them half-written, and the game can't start with mods until they're made again. Resetting them loses nothing you set here.".into(), Some("reset-arcropolis"), vec![]));
     }
     out
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn added_portrait_and_model_share_one_coordinate() {
+        let shadow = Added { id: "shadow".into(), base: "sonic".into(), name: "Shadow".into(), slots: (66..74).collect() };
+        assert_eq!(coordinate("shadow", 1, Part::Portrait, &[&shadow]), ("sonic", 67));
+        assert_eq!(coordinate("sonic", 1, Part::Portrait, &[&shadow]), ("sonic", 1));
+        assert_eq!(coordinate("shadow", 8, Part::Portrait, &[&shadow]), ("shadow", 8));
+    }
 }

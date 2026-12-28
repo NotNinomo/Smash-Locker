@@ -51,6 +51,8 @@ pub struct Candidate {
     pub edit: Edit,
     #[serde(skip)]
     pub root: PathBuf,
+    #[serde(skip)]
+    pub preview_paths: Vec<PathBuf>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -91,6 +93,26 @@ struct Inner {
     stops: HashMap<u64, Arc<AtomicBool>>,
 }
 
+impl Inner {
+    fn cancelled(&self, id: u64) -> bool {
+        self.stops.get(&id).is_some_and(|s| s.load(Ordering::Relaxed))
+    }
+
+    fn available(&self, item: &Item, stage: &str) -> bool {
+        if item.stage != stage || self.stops.contains_key(&item.id) { return false; }
+        // Multiple pasted URLs can resolve to the same partial file.
+        if stage == "queued" {
+            if let Some(file) = &item.file {
+                return !self.items.iter().any(|other| other.id != item.id
+                    && other.file.as_ref().is_some_and(|f| f.id == file.id)
+                    && (self.stops.contains_key(&other.id) || matches!(other.stage.as_str(),
+                        "wait" | "review" | "install" | "paused")));
+            }
+        }
+        true
+    }
+}
+
 pub struct Queue {
     l: Arc<Locker>,
     q: Mutex<Inner>,
@@ -128,6 +150,10 @@ impl Queue {
         q
     }
 
+    pub fn idle(&self) -> bool {
+        self.q.lock().stops.is_empty()
+    }
+
     pub fn list(&self) -> Vec<Item> {
         self.q.lock().items.clone()
     }
@@ -136,13 +162,14 @@ impl Queue {
         let mut t = self.told.lock();
         if now || t.elapsed() > Duration::from_millis(120) {
             *t = Instant::now();
-            drop(t);
-            (self.l.emit)("queue", serde_json::to_value(self.list()).unwrap_or_default());
+            // Serialize in order, without cloning private paths and entire shared packs.
+            let payload = serde_json::to_value(&self.q.lock().items).unwrap_or_default();
+            (self.l.emit)("queue", payload);
         }
     }
 
     fn set(&self, id: u64, f: impl FnOnce(&mut Item)) {
-        { let mut q = self.q.lock(); if let Some(i) = q.items.iter_mut().find(|i| i.id == id) { f(i); } }
+        { let mut q = self.q.lock(); if !q.cancelled(id) { if let Some(i) = q.items.iter_mut().find(|i| i.id == id) { f(i); } } }
         self.wake.notify_all();
         self.tell(true);
     }
@@ -156,7 +183,8 @@ impl Queue {
                 let mut q = self.q.lock();
                 loop {
                     let room = stage != "queued" || n < self.l.state.lock().settings.downloads.clamp(1, 6);
-                    if let Some(i) = q.items.iter_mut().find(|i| room && i.stage == stage) {
+                    if let Some(at) = q.items.iter().position(|i| room && q.available(i, stage)) {
+                        let i = &mut q.items[at];
                         i.stage = match stage { "queued" => "download", "wait" => "unpack", _ => "looking" }.into();
                         i.error = None;
                         let id = i.id;
@@ -169,9 +197,26 @@ impl Queue {
             };
             self.tell(true);
             let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&self, id))).unwrap_or_else(|_| Err(anyhow!("something in this file broke the installer. The other mods carry on")));
-            if let Err(e) = went {
-                if !stop.load(Ordering::Relaxed) { self.set(id, |i| { i.stage = "failed".into(); i.error = Some(check::cap(&format!("{e:#}"))); i.speed = 0; }); }
+            let mut q = self.q.lock();
+            if let Some(pos) = q.items.iter().position(|i| i.id == id && i.stage == "stopped") {
+                let item = q.items[pos].clone();
+                drop(q);
+                self.sweep(&item, true);
+                q = self.q.lock();
+                q.items.retain(|i| i.id != id);
+            } else if let Err(e) = went {
+                if !stop.load(Ordering::Relaxed) {
+                    if let Some(i) = q.items.iter_mut().find(|i| i.id == id) {
+                        if i.stage != "review" { i.stage = "failed".into(); }
+                        i.error = Some(check::cap(&format!("{e:#}")));
+                        i.speed = 0;
+                    }
+                }
             }
+            q.stops.remove(&id);
+            drop(q);
+            self.wake.notify_all();
+            self.tell(true);
         }
     }
 
@@ -252,43 +297,72 @@ impl Queue {
 
     /// Which of a page's files to get.
     pub fn pick(&self, id: u64, files: &[u64]) {
-        let Some(it) = self.item(id) else { return };
+        let mut q = self.q.lock();
+        let Some(item) = q.items.iter_mut().find(|i| i.id == id && i.stage == "pick") else { return };
+        let it = item.clone();
         let mut chosen = it.files.iter().filter(|f| files.contains(&f.id)).cloned();
         let Some(first) = chosen.next() else { return };
+        item.total = first.size;
+        item.file = Some(first);
+        item.stage = "queued".into();
+        item.files.clear();
+        drop(q);
+        self.wake.notify_all();
+        self.tell(true);
         for f in chosen {
             self.push(Item { id: 0, stage: "queued".into(), total: f.size, file: Some(f), files: vec![], ..it.clone() });
         }
-        self.set(id, |i| { i.total = first.size; i.file = Some(first); i.stage = "queued".into(); });
     }
 
     pub fn act(&self, id: u64, what: &str) {
-        let Some(it) = self.item(id) else { return };
-        if matches!(what, "pause" | "cancel" | "drop") {
-            if let Some(s) = self.q.lock().stops.get(&id) { s.store(true, Ordering::Relaxed); }
-        }
-        match what {
-            "pause" if matches!(it.stage.as_str(), "download" | "queued") => self.set(id, |i| { i.stage = "paused".into(); i.speed = 0; }),
-            "resume" | "retry" => self.set(id, |i| { i.stage = if i.source.is_some() { "wait" } else if i.file.as_ref().map_or(false, |f| !f.url.is_empty()) { "queued" } else { "look" }.into(); i.error = None; i.candidates.clear(); }),
-            "cancel" | "drop" => {
-                self.set(id, |i| { i.stage = "stopped".into(); i.speed = 0; });
-                std::thread::sleep(Duration::from_millis(20));
-                self.sweep(&it, true);
-                self.q.lock().items.retain(|i| i.id != id);
-                self.tell(true);
+        let mut q = self.q.lock();
+        let Some(pos) = q.items.iter().position(|i| i.id == id) else { return };
+        let worker = q.stops.get(&id).cloned();
+        let i = &mut q.items[pos];
+        match (what, i.stage.as_str()) {
+            ("pause", "download" | "queued") => {
+                if let Some(s) = worker { s.store(true, Ordering::Relaxed); }
+                i.stage = "paused".into();
+                i.speed = 0;
             }
-            _ => {}
+            ("resume", "paused") | ("retry", "failed") => {
+                i.stage = if i.source.is_some() { "wait" } else if i.file.as_ref().is_some_and(|f| !f.url.is_empty()) { "queued" } else { "look" }.into();
+                i.error = None;
+                i.candidates.clear();
+            }
+            ("cancel" | "drop", "install" | "stopped") => return,
+            ("cancel" | "drop", _) => {
+                if let Some(s) = worker {
+                    s.store(true, Ordering::Relaxed);
+                    i.stage = "stopped".into();
+                } else {
+                    let item = q.items.remove(pos);
+                    drop(q);
+                    self.sweep(&item, true);
+                    self.wake.notify_all();
+                    self.tell(true);
+                    return;
+                }
+            }
+            _ => return,
         }
+        drop(q);
+        self.wake.notify_all();
+        self.tell(true);
     }
 
     pub fn clear_done(&self) {
-        self.q.lock().items.retain(|i| !matches!(i.stage.as_str(), "done" | "stopped"));
+        self.q.lock().items.retain(|i| i.stage != "done");
         self.tell(true);
     }
 
     fn sweep(&self, it: &Item, download: bool) {
         let _ = crate::boot::remove_tree(&install::staging(&self.l.game).join(it.id.to_string()));
         if download && it.gb.is_some() {
-            if let Some(f) = &it.file { let p = self.dl_path(f); let _ = std::fs::remove_file(p.with_extension("part")); let _ = std::fs::remove_file(p); }
+            if let Some(f) = &it.file {
+                let q = self.q.lock();
+                if q.items.iter().any(|i| i.id != it.id && i.stage != "done" && i.file.as_ref().is_some_and(|other| other.id == f.id)) { return; }
+                let p = self.dl_path(f); let _ = std::fs::remove_file(p.with_extension("part")); let _ = std::fs::remove_file(p); }
         }
     }
 
@@ -319,16 +393,22 @@ impl Queue {
                     Err(e) => { tries += 1; if tries > 4 { return Err(e); } std::thread::sleep(Duration::from_millis(700 << tries)); }
                 }
             }
-            if !f.md5.is_empty() {
-                let mut h = md5::Md5::new();
-                std::io::copy(&mut std::fs::File::open(&part)?, &mut h)?;
-                if hex::encode(h.finalize()) != f.md5 {
-                    let _ = std::fs::remove_file(&part);
-                    bail!("it didn't arrive in one piece (its checksum is wrong). Try again");
-                }
-            }
-            std::fs::rename(&part, &to)?;
         }
+        if stop.load(Ordering::Relaxed) { bail!("stopped"); }
+        let file = if to.is_file() { &to } else { &part };
+        if f.size > 0 && std::fs::metadata(file)?.len() != f.size {
+            std::fs::remove_file(file)?;
+            bail!("The downloaded file has the wrong size. Try again");
+        }
+        if !f.md5.is_empty() {
+            let mut h = md5::Md5::new();
+            std::io::copy(&mut std::fs::File::open(file)?, &mut h)?;
+            if !hex::encode(h.finalize()).eq_ignore_ascii_case(&f.md5) {
+                std::fs::remove_file(file)?;
+                bail!("The download failed its checksum. Try again");
+            }
+        }
+        if file == &part { std::fs::rename(&part, &to)?; }
         self.set(id, |i| { i.stage = "wait".into(); i.source = Some(to); i.speed = 0; i.got = i.total; });
         Ok(())
     }
@@ -336,7 +416,7 @@ impl Queue {
     fn fetch(&self, id: u64, f: &gb::File, part: &Path, stop: &AtomicBool) -> Result<()> {
         let mut at = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
         if at > 0 && at == f.size { return Ok(()); }
-        if at > f.size { let _ = std::fs::remove_file(part); at = 0; }
+        if f.size > 0 && at > f.size { let _ = std::fs::remove_file(part); at = 0; }
         let mut r = gb::http().get(&f.url);
         if at > 0 { r = r.set("Range", &format!("bytes={at}-")); }
         let r = r.call().map_err(|_| anyhow!("the download stopped: GameBanana can't be reached"))?;
@@ -349,13 +429,16 @@ impl Queue {
             if stop.load(Ordering::Relaxed) { bail!("stopped"); }
             let n = body.read(&mut buf).map_err(|_| anyhow!("the connection dropped"))?;
             if n == 0 { break; }
+            if f.size > 0 && at.saturating_add(n as u64) > f.size {
+                bail!("GameBanana sent more data than the listed file size");
+            }
             out.write_all(&buf[..n])?;
             at += n as u64;
             since += n as u64;
             if t.elapsed() > Duration::from_millis(400) {
                 let v = (since as f64 / t.elapsed().as_secs_f64()) as u64;
                 let mut q = self.q.lock();
-                if let Some(i) = q.items.iter_mut().find(|i| i.id == id) { i.got = at; i.speed = if i.speed == 0 { v } else { (i.speed * 2 + v) / 3 }; }
+                if let Some(i) = q.items.iter_mut().find(|i| i.id == id && i.stage == "download") { i.got = at; i.speed = if i.speed == 0 { v } else { (i.speed * 2 + v) / 3 }; }
                 drop(q);
                 self.tell(false);
                 t = Instant::now();
@@ -370,7 +453,7 @@ impl Queue {
         let it = self.item(id).ok_or(anyhow!("gone"))?;
         let src = it.source.clone().ok_or(anyhow!("there's no file"))?;
         let top = install::staging(&self.l.game).join(id.to_string());
-        let _ = crate::boot::remove_tree(&top);
+        crate::boot::remove_tree(&top)?;
         let stop = self.stop_of(id);
         self.set(id, |i| { i.got = 0; i.total = 0; });
         let tell = |d: u64, t: u64| {
@@ -411,19 +494,21 @@ impl Queue {
             let edit = if s.plugins.is_empty() { edit } else { Edit::default() };
             files.push((key, mine));
             cands.push(Candidate {
-                key, title, leaf: label, summary: s.summary(), parts: s.parts(), size: s.size, previews: s.previews.len(), plugins: s.plugins.clone(), adds: s.added.clone(), online: check::online(&s), fighters,
-                on: instead_of.is_none(), enable: replaces.as_ref().map_or(verdict != "broken", |r| m.enabled(r)), findings, verdict, instead_of, taken: vec![], replaces, edit, root: f.root.clone(),
+                key, title, leaf: label, summary: s.summary(), parts: s.parts(), size: s.size, previews: s.previews.len(), preview_paths: s.previews.clone(), plugins: s.plugins.clone(), adds: s.added.clone(), online: check::online(&s), fighters,
+                on: instead_of.is_none(), enable: verdict != "broken" && replaces.as_ref().map_or(true, |r| m.enabled(r)), findings, verdict, instead_of, taken: vec![], replaces, edit, root: f.root.clone(),
             });
         }
         // (one job at a time from here, so that two in a batch aren't offered the same free costume)
         let turn = self.seating.lock();
         let waiting: Vec<Candidate> = self.q.lock().items.iter().filter(|i| i.id != id && matches!(i.stage.as_str(), "review" | "install")).flat_map(|i| i.candidates.iter().cloned()).collect();
-        seat(&mut cands, &waiting, &self.l.taken()?, &added, &|x| self.l.label(x), &|f, c, used| self.l.free_slot(f, c, used));
+        let mut labels = HashMap::new();
+        let occupied = self.l.occupied(&mut labels)?;
+        seat(&mut cands, &waiting, &occupied, &added, &|x| labels.get(x).cloned().unwrap_or_else(|| x.into()), &|f, c, used| self.l.free_slot(f, c, used));
         let quick = self.l.state.lock().settings.quick_install;
         let plain = it.quiet || quick && cands.iter().all(|c| c.taken.is_empty() && c.instead_of.is_none() && c.verdict != "broken");
         self.set(id, |i| { i.candidates = cands; i.stage = "review".into(); i.got = 0; i.total = 0; });
         drop(turn);
-        if plain { self.install(id, None)?; }
+        if plain && !stop.load(Ordering::Relaxed) { self.install(id, None)?; }
         Ok(())
     }
 
@@ -434,19 +519,24 @@ impl Queue {
 
     /// Puts the chosen mods of a job in place.
     pub fn install(&self, id: u64, choices: Option<Vec<Choice>>) -> Result<Vec<String>> {
-        let mut it = self.item(id).ok_or(anyhow!("that job is gone"))?;
+        let mut q = self.q.lock();
+        let it = q.items.iter_mut().find(|i| i.id == id).ok_or(anyhow!("that job is gone"))?;
         if it.stage != "review" { bail!("it isn't ready to install"); }
         for c in choices.into_iter().flatten() {
-            if let Some(x) = it.candidates.iter_mut().find(|x| x.key == c.key) { x.on = c.on; x.enable = c.enable; if x.plugins.is_empty() { x.edit = c.edit; } }
+            if let Some(x) = it.candidates.iter_mut().find(|x| x.key == c.key) { x.on = c.on; x.enable = c.enable && x.verdict != "broken"; if x.plugins.is_empty() { x.edit = c.edit; } }
         }
         let chosen: Vec<Candidate> = it.candidates.iter().filter(|c| c.on).cloned().collect();
         if chosen.is_empty() { bail!("Pick at least one"); }
-        self.set(id, |i| i.stage = "install".into());
+        it.stage = "install".into();
+        it.error = None;
+        let it = it.clone();
+        drop(q);
+        self.tell(true);
         let went = self.place(&it, &chosen);
         match went {
             Ok(names) => {
                 self.sweep(&it, true);
-                self.set(id, |i| { i.stage = "done".into(); i.installed = names.clone(); i.candidates.clear(); });
+                self.set(id, |i| { i.stage = "done".into(); i.installed = names.clone(); i.candidates.clear(); i.want = None; i.files.clear(); });
                 if let Some(f) = &*self.after.lock() { f(&names); }
                 Ok(names)
             }
@@ -470,8 +560,8 @@ impl Queue {
             };
             let fresh = format!("{bin}/new{n}");
             let edited = !c.edit.is_none();
-            // (staging is emptied afterwards: the files move to where history can keep them)
-            std::fs::rename(&c.root, mods.join(format!("{bin}/src{n}")))?;
+            // Keep staging intact for retry if rendering or committing the batch fails.
+            crate::ops::link_tree(&c.root, &mods.join(format!("{bin}/src{n}")), &|_| None)?;
             if edited { l.render(&mods.join(format!("{bin}/src{n}")), &c.edit, &mods.join(&fresh))?; }
             if let Some(r) = &c.replaces {
                 moves.push((r.clone(), format!("{bin}/old{n}")));
@@ -505,14 +595,18 @@ impl Queue {
 
     /// The path of a picture an unpacked mod carries.
     pub fn preview(&self, id: u64, key: usize, n: usize) -> Option<PathBuf> {
-        let it = self.item(id)?;
-        scan::scan(&it.candidates.iter().find(|c| c.key == key)?.root).ok()?.previews.get(n).cloned()
+        self.candidate(id, key, |c| c.preview_paths.get(n).cloned())
+    }
+    fn candidate<T>(&self, id: u64, key: usize, get: impl FnOnce(&Candidate) -> Option<T>) -> Option<T> {
+        let q = self.q.lock();
+        let it = q.items.iter().find(|i| i.id == id)?;
+        get(it.candidates.iter().find(|c| c.key == key)?)
     }
     pub fn adds(&self, id: u64, key: usize) -> Option<scan::Added> {
-        self.item(id)?.candidates.iter().find(|c| c.key == key)?.adds.clone()
+        self.candidate(id, key, |c| c.adds.clone())
     }
     pub fn root(&self, id: u64, key: usize) -> Option<PathBuf> {
-        Some(self.item(id)?.candidates.iter().find(|c| c.key == key)?.root.clone())
+        self.candidate(id, key, |c| Some(c.root.clone()))
     }
 }
 
@@ -599,4 +693,31 @@ pub fn check_updates(l: &Locker) -> Result<usize> {
     drop(s);
     l.changed();
     Ok(n)
+}
+
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    #[test]
+    fn fast_resume_waits_for_the_previous_writer() {
+        let mut q = Inner::default();
+        let item = Item { id: 1, stage: "queued".into(), ..Default::default() };
+        q.stops.insert(1, Arc::new(AtomicBool::new(true)));
+        assert!(q.cancelled(1));
+        assert!(!q.available(&item, "queued"));
+        q.stops.remove(&1);
+        assert!(q.available(&item, "queued"));
+    }
+
+    #[test]
+    fn duplicate_links_cannot_write_the_same_partial_file() {
+        let mut q = Inner::default();
+        let job = |id, file| Item { id, stage: "queued".into(), file: Some(gb::File { id: file, ..Default::default() }), ..Default::default() };
+        q.items.push(job(1, 3));
+        q.stops.insert(1, Default::default());
+        assert!(!q.available(&job(2, 3), "queued"));
+        assert!(q.available(&job(2, 4), "queued"));
+    }
 }

@@ -183,7 +183,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![api])
         .setup(|app| {
             let h = app.handle().clone();
-            let g = Game::detect().or_else(|| Game::at(std::fs::read_to_string(note()?).ok()?.trim()).ok());
+            // Never fall back to the player's saved installation during isolated runs.
+            let g = if let Some(root) = std::env::var_os("LOCKER_GAME_ROOT") {
+                Some(Game::at(PathBuf::from(root))?)
+            } else {
+                Game::detect().or_else(|| Game::at(std::fs::read_to_string(note()?).ok()?.trim()).ok())
+            };
             if let Some(g) = g { open(&h, g)?; }
             let mut w = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
                 .title("Smash Locker").inner_size(1360.0, 860.0).min_inner_size(960.0, 620.0).decorations(false).shadow(true)

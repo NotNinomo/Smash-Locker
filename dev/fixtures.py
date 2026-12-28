@@ -44,8 +44,8 @@ if shadow:
     body = os.path.join(shadow, "fighter/sonic/model/body/c67")
     tex = max((f for f in os.listdir(body) if f.endswith(".nutexb")), key=lambda f: os.path.getsize(os.path.join(body, f)))
     d = bytearray(open(os.path.join(body, tex), "rb").read()); n = len(d) // 2; d[0x1000:n] = bytes(b ^ 0x18 for b in d[0x1000:n])
-    to = os.path.join(out, "Shadow Recolour"); face = "ui/replace/chara/chara_7"
+    to = os.path.join(out, "Shadow Recolour"); face = "ui/replace/chara/chara_1"
     os.makedirs(os.path.join(to, "fighter/sonic/model/body/c67")); os.makedirs(os.path.join(to, face))
     open(os.path.join(to, "fighter/sonic/model/body/c67", tex), "wb").write(d)
-    shutil.copy(os.path.join(shadow, face, "chara_7_shadow_02.bntx"), os.path.join(to, face, "chara_7_shadow_01.bntx"))
+    shutil.copy(os.path.join(shadow, face, "chara_1_shadow_02.bntx"), os.path.join(to, face, "chara_1_shadow_01.bntx"))
 print(os.listdir(out))

@@ -274,10 +274,14 @@ impl Locker {
                 edited: ms.original.is_some(), edit: ms.edit, added: ms.added, update: st.updates.get(n).cloned(), stamp: format!("{:x}", s.scan.stamp),
             })
         }).collect();
-        let j = self.journal.lock();
+        let (undo, redo) = {
+            let j = self.journal.lock();
+            (j.at.checked_sub(1).and_then(|i| j.steps.get(i)).map(|s| s.label.clone()),
+             j.steps.get(j.at).map(|s| s.label.clone()))
+        };
         Ok(Snapshot {
             game: self.game.info(), mods, clashes: conflicts::find(&strength, &scans), issues: conflicts::issues(&self.game, &active, &scans, &self.counts()),
-            undo: j.at.checked_sub(1).and_then(|i| j.steps.get(i)).map(|s| s.label.clone()), redo: j.steps.get(j.at).map(|s| s.label.clone()),
+            undo, redo,
             presets: st.presets, settings: st.settings, indexed: self.arc.lock().is_some(), updates_checked: st.updates_checked,
         })
     }
@@ -314,24 +318,53 @@ impl Locker {
 
     pub fn next_step(&self) -> u64 {
         let mut j = self.journal.lock();
+        // An interrupted or failed save may have left an unjournaled recovery folder.
         j.next += 1;
+        while self.game.locker().join("trash").join(j.next.to_string()).exists() { j.next += 1; }
         j.next
+    }
+
+    // Publish memory and discard old undo folders only after all three files are durable.
+    // The caller holds the operation, journal and state locks in that order.
+    fn persist(&self, moves: &[(String, String)], before: &Manifest, old: &State,
+               m: &mut Manifest, state: &State, journal: &Journal) -> Result<()> {
+        self.move_all(moves)?;
+        let mut manifest_written = false;
+        let mut state_written = false;
+        let result = (|| -> Result<()> {
+            self.extras(m)?;
+            m.save(&self.game)?;
+            manifest_written = true;
+            state.save(&self.game)?;
+            state_written = true;
+            journal.save(&self.game)
+        })();
+        if let Err(error) = result {
+            let mut failures = vec![];
+            let mut restore = |r: Result<()>| {
+                if let Err(e) = r { failures.push(e.to_string()); }
+            };
+            for (a, b) in moves.iter().rev() { restore(self.mv(b, a)); }
+            restore(self.extras(&mut before.clone()));
+            if manifest_written { restore(before.save(&self.game)); }
+            if state_written { restore(old.save(&self.game)); }
+            if !failures.is_empty() {
+                bail!("Save failed ({error}). Recovery was incomplete. Keep the history folders: {}", failures.join(", "));
+            }
+            return Err(error.context("Couldn't save changes. Previous mods restored"));
+        }
+        Ok(())
     }
 
     /// Moves folders, then changes the lists, and notes how to take it back.
     pub fn commit(&self, id: u64, label: &str, moves: Vec<(String, String)>, change: impl FnOnce(&mut Manifest, &mut State) -> Result<()>) -> Result<()> {
         let _op = self.op.lock();
         let before = Manifest::load(&self.game)?;
-        let sb = self.state.lock().clone();
-        self.move_all(&moves)?;
+        let mut journal = self.journal.lock();
+        let mut live = self.state.lock();
+        let sb = &*live;
         let (mut m, mut s) = (before.clone(), sb.clone());
-        if let Err(e) = change(&mut m, &mut s) {
-            for (a, b) in moves.iter().rev() { let _ = self.mv(b, a); }
-            return Err(e);
-        }
-        self.extras(&mut m)?;
-        m.save(&self.game)?;
-        s.save(&self.game)?;
+        change(&mut m, &mut s)?;
         let mut step = Step { id, label: label.into(), when: now(), moves, order: (before.order(), m.order()), ..Default::default() };
         let names: BTreeSet<String> = before.order().into_iter().chain(m.order()).filter(|n| n != EXTRAS).collect();
         for n in &names {
@@ -342,16 +375,17 @@ impl Locker {
             let (a, b) = (sb.mods.get(n).cloned(), s.mods.get(n).cloned());
             if a != b { step.states.insert(n.clone(), (a, b)); }
         }
-        // (test results and presets are saved elsewhere meanwhile: only what this step changed is taken over)
-        { let mut live = self.state.lock(); *live = s; }
-        let mut j = self.journal.lock();
-        let at = j.at;
-        for old in j.steps.split_off(at) { self.forget(old.id); }
-        j.steps.push(step);
-        while j.steps.len() > HISTORY { let old = j.steps.remove(0); self.forget(old.id); }
-        j.at = j.steps.len();
-        j.save(&self.game)?;
-        drop(j);
+        let mut next = journal.clone();
+        let mut retired = next.steps.split_off(next.at);
+        next.steps.push(step);
+        while next.steps.len() > HISTORY { retired.push(next.steps.remove(0)); }
+        next.at = next.steps.len();
+        self.persist(&next.steps[next.at - 1].moves, &before, sb, &mut m, &s, &next)?;
+        *live = s;
+        *journal = next;
+        drop(live);
+        drop(journal);
+        for old in retired { self.forget(old.id); }
         self.changed();
         Ok(())
     }
@@ -367,22 +401,23 @@ impl Locker {
         let s = j.steps[i].clone();
         let mut m = Manifest::load(&self.game)?;
         let moves: Vec<(String, String)> = if back { s.moves.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect() } else { s.moves.clone() };
-        self.move_all(&moves)?;
+        let before = m.clone();
         for (n, (a, b)) in &s.entries {
             let v = if back { a } else { b };
             if v.is_null() { m.remove(n) } else { m.add(n, v.clone()) }
         }
         m.set_order(if back { s.order.0.clone() } else { s.order.1.clone() });
-        let mut st = self.state.lock().clone();
+        let mut live = self.state.lock();
+        let mut st = live.clone();
         for (n, (a, b)) in &s.states {
             match if back { a } else { b } { Some(v) => { st.mods.insert(n.clone(), v.clone()); } None => { st.mods.remove(n); } }
         }
-        self.extras(&mut m)?;
-        m.save(&self.game)?;
-        st.save(&self.game)?;
-        *self.state.lock() = st;
-        j.at = if back { i } else { i + 1 };
-        j.save(&self.game)?;
+        let mut next = j.clone();
+        next.at = if back { i } else { i + 1 };
+        self.persist(&moves, &before, &live, &mut m, &st, &next)?;
+        *live = st;
+        *j = next;
+        drop(live);
         drop(j);
         self.changed();
         Ok(s.label)
@@ -420,10 +455,11 @@ impl Locker {
     pub fn clear_history(&self) -> Result<()> {
         let _op = self.op.lock();
         let mut j = self.journal.lock();
-        for s in std::mem::take(&mut j.steps) { self.forget(s.id); }
-        j.at = 0;
-        j.save(&self.game)?;
+        let empty = Journal { next: j.next, ..Default::default() };
+        empty.save(&self.game)?;
+        let old = std::mem::replace(&mut *j, empty);
         drop(j);
+        for s in old.steps { self.forget(s.id); }
         self.changed();
         Ok(())
     }
@@ -432,8 +468,10 @@ impl Locker {
     fn extras(&self, m: &mut Manifest) -> Result<()> {
         let mut used: BTreeMap<String, BTreeSet<u16>> = BTreeMap::new();
         let mut own: Vec<Added> = vec![];
-        for n in m.active().iter().filter(|n| *n != EXTRAS) {
-            let Ok(s) = self.look(n) else { continue };
+        let names: Vec<_> = m.active().into_iter().filter(|n| n != EXTRAS).collect();
+        let scans = self.look_all(&names);
+        for n in &names {
+            let s = scans.get(n).ok_or_else(|| anyhow!("Couldn't check costume slots for {n}"))?;
             own.extend(s.scan.added.clone());
             let own_db = s.scan.files.iter().any(|f| f.target == "ui/param/database/ui_chara_db.prc");
             if !s.scan.plugins.is_empty() || own_db { continue; }
@@ -556,7 +594,7 @@ impl Locker {
         }
         if after.is_empty() { return Ok(notes); }
         let label = label.unwrap_or_else(|| match edits { [(n, e)] if e.is_none() => format!("Put {} back as its author made it", self.label(n)), [(n, _)] => format!("Changed {}", self.label(n)), _ => format!("Changed {} mods", edits.len()) });
-        self.commit(id, &label, moves, |_, s| { for (n, x) in after { s.mods.insert(n, x); } Ok(()) }).map_err(|x| { self.forget(id); x })?;
+        self.commit(id, &label, moves, |_, s| { for (n, x) in after { s.mods.insert(n, x); } Ok(()) })?;
         Ok(notes)
     }
 
@@ -687,9 +725,18 @@ impl Locker {
 
     /// The skins that are on, by fighter and costume.
     pub fn taken(&self) -> Result<HashMap<(String, u16), String>> {
+        self.occupied(&mut HashMap::new())
+    }
+
+    pub(crate) fn occupied(&self, labels: &mut HashMap<String, String>) -> Result<HashMap<(String, u16), String>> {
         let m = Manifest::load(&self.game)?;
         let on: Vec<String> = m.active().into_iter().filter(|n| n != EXTRAS).collect();
         let seen = self.look_all(&on);
+        for (name, seen) in &seen {
+            if let Some(entry) = m.entry(name) {
+                labels.insert(name.clone(), title_of(name, entry, &seen.scan));
+            }
+        }
         let mut out = HashMap::new();
         for n in conflicts::by_strength(&self.game, &on) {
             for u in seen.get(&n).into_iter().flat_map(|s| s.scan.fighters()) {
@@ -806,7 +853,11 @@ impl Locker {
         let mut s = self.state.lock();
         match id.and_then(|i| s.presets.iter().position(|p| p.id == i)) {
             Some(i) => { s.presets[i].mods = mods; if !name.is_empty() { s.presets[i].name = name.into(); } }
-            None => { let id = format!("{:x}{:x}", now(), s.presets.len()); s.presets.push(Preset { id, name: name.into(), mods, made: now() }) }
+            None => {
+                let made = now();
+                let id = uniq(|id| s.presets.iter().any(|p| p.id == id), &format!("{made:x}"));
+                s.presets.push(Preset { id, name: name.into(), mods, made })
+            }
         }
         s.save(&self.game)?;
         drop(s);
@@ -916,7 +967,9 @@ fn rename_all(m: &mut Manifest, s: &mut State, renames: &[(String, String)]) {
 
 /// The folder again as hard links, some of it under other names.
 pub fn link_tree(src: &Path, dest: &Path, name: &dyn Fn(&str) -> Option<String>) -> Result<()> {
-    for e in walkdir::WalkDir::new(src).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+    for entry in walkdir::WalkDir::new(src) {
+        let e = entry?;
+        if !e.file_type().is_file() { continue; }
         let rel = e.path().strip_prefix(src)?.to_string_lossy().replace('\\', "/");
         edit::link(e.path(), &dest.join(name(&rel).unwrap_or(rel)))?;
     }

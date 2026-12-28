@@ -26,7 +26,7 @@ fn wait(q: &Queue, what: &str) -> Vec<Item> {
     let t = Instant::now();
     loop {
         let v = q.list();
-        if v.iter().all(|i| matches!(i.stage.as_str(), "review" | "done" | "failed" | "pick" | "paused")) {
+        if q.idle() && v.iter().all(|i| matches!(i.stage.as_str(), "review" | "done" | "failed" | "pick" | "paused")) {
             println!("-- {what}: {:?}", t.elapsed());
             for i in &v { println!("   [{}] {} {} {:?} {:?}", i.stage, i.id, i.title, i.error, i.candidates.iter().map(|c| format!("{} | {} | {} | on {} alt {:?} taken {:?}", c.title, c.summary, c.verdict, c.on, c.instead_of, c.taken.iter().map(|t| (t.slot, t.suggest)).collect::<Vec<_>>())).collect::<Vec<_>>()); }
             return v;
@@ -62,9 +62,14 @@ fn main() -> Result<()> {
     q.add(&["Beach Pack.zip", "inside.zip", "evil.zip", "notamod.zip", "cut.zip", "page.zip", "Folder Luigi", "taken.zip"].map(|n| fx(n)));
     let v = wait(&q, "eight at once");
     let by = |n: &str| v.iter().find(|i| i.title == n).unwrap_or_else(|| panic!("{n}"));
-    assert_eq!(by("inside").stage, "done");
-    assert_eq!(by("evil").stage, "done");
-    assert_eq!(by("Folder Luigi").stage, "done");
+    // Unpack order varies. A prior suggestion can reserve one of these slots.
+    for name in ["inside", "evil", "Folder Luigi"] {
+        let item = by(name);
+        if item.stage != "done" {
+            assert_eq!(item.stage, "review", "{name}");
+            assert!(item.candidates.iter().any(|c| !c.taken.is_empty()), "{name}");
+        }
+    }
     for n in ["notamod", "cut", "page"] { assert_eq!(by(n).stage, "failed", "{n}"); }
     assert_eq!(by("Beach Pack").stage, "review");
     assert_eq!(by("taken").stage, "review");
@@ -74,10 +79,32 @@ fn main() -> Result<()> {
     for c in v.iter().filter(|i| i.stage == "review").flat_map(|i| &i.candidates).filter(|c| c.on) {
         for at in locker_core::queue::lands(c) { println!("  {} lands on {} c{:02}", c.title, at.0, at.1); assert!(seen.insert(at.clone(), c.title.clone()).is_none(), "{} is offered {at:?}, which is in use", c.title); }
     }
+    for name in ["inside", "evil", "Folder Luigi"] {
+        let job = by(name);
+        if job.stage == "review" {
+            q.install(job.id, Some(job.candidates.iter().map(|c| Choice {
+                key: c.key, on: c.on, enable: c.enable, edit: suggested(c),
+            }).collect()))?;
+        }
+    }
     // the taken one to its suggested costume
     let c = &by("taken").candidates[0];
     q.install(by("taken").id, Some(vec![Choice { key: c.key, on: true, enable: true, edit: suggested(c) }]))?;
+    // A failed journal write must preserve the review files, history and installed mods.
+    let checkpoint = tree(&l);
+    let blocked = l.game.locker().join("journal.tmp");
+    std::fs::create_dir(&blocked)?;
+    assert!(q.install(by("Beach Pack").id, None).is_err());
+    assert_eq!(tree(&l), checkpoint, "failed installation rolled back");
+    assert!(l.undo().is_err());
+    assert_eq!(tree(&l), checkpoint, "failed undo rolled back");
+    assert!(l.clear_history().is_err());
+    std::fs::remove_dir(&blocked)?;
+    l.undo()?;
+    l.redo()?;
+    assert_eq!(tree(&l), checkpoint, "history survived failed saves");
     let n = q.install(by("Beach Pack").id, None)?;
+    assert!(q.install(by("Beach Pack").id, None).is_err(), "double install");
     println!("pack put in {n:?}");
     let s = l.snapshot()?;
     for m in &s.mods { println!("  {} [{}] {} | {} | {}", m.id, m.enabled, m.title, m.summary, m.verdict); }
